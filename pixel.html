@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <title>Unicorn Eiland (pixel)</title>
+    <link rel="stylesheet" href="/src/pixel/style.css" />
+  </head>
+  <body>
+    <!-- Startscherm -->
+    <section id="start-screen" class="screen active">
+      <h1>Unicorn Eiland 🦄</h1>
+      <p class="subtitle">Een spel van Fleur en papa</p>
+      <button id="start-button" class="big-button">▶ Spelen!</button>
+      <p class="help">⬅️ ➡️ vliegen &nbsp;·&nbsp; pak de muntjes 🪙<br />SPATIE = ijs-aanval op de draak ❄️</p>
+    </section>
+
+    <!-- Speelscherm -->
+    <section id="game-screen" class="screen">
+      <canvas id="game"></canvas>
+
+      <div id="hud">
+        <button id="home-button" class="small-button" aria-label="Terug">🏠</button>
+        <div class="hud-right">
+          <div id="hud-coins" class="pill">🪙 0</div>
+          <div id="hud-hearts" class="pill"></div>
+          <div id="hud-dragon" class="pill"></div>
+        </div>
+      </div>
+
+      <div id="message">
+        <div id="message-text"></div>
+        <button id="message-button" class="big-button"></button>
+      </div>
+
+      <!-- Knoppen voor tablet / telefoon -->
+      <div id="touch-controls">
+        <button id="btn-left" class="touch-button">⬅️</button>
+        <button id="btn-ice" class="touch-button">❄️</button>
+        <button id="btn-right" class="touch-button">➡️</button>
+      </div>
+    </section>
+
+    <script type="module" src="/src/pixel/main.js"></script>
+  </body>
+</html>

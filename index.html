@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <title>Unicorn Eiland</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+
+    <!-- Lijst rond het scherm, zoals een tijdschriftcover -->
+    <div id="frame" aria-hidden="true">
+      <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+      <div class="side side-left">ROUTE 01 · REGENBOOGWEG</div>
+      <div class="side side-right">1 UNICORN · 1 DRAAK · VEEL MUNTJES</div>
+    </div>
+
+    <!-- Menu -->
+    <section id="menu" class="overlay active">
+      <div class="menu-left">
+        <div class="kicker"><span class="dot"></span>VOL. 01 <span class="sep">/</span> AFLEVERING 01</div>
+        <h1 class="title">UNICORN<span class="title-2">EILAND</span></h1>
+        <div class="tagline"><span class="bar"></span>EEN REGENBOOG AVONTUUR</div>
+
+        <div class="panel-head"><span class="num">01</span> MENU <span class="rule"></span></div>
+        <div class="menu-list">
+          <button id="start-button" class="menu-item primary"><span>› SPELEN</span></button>
+          <button id="opt-input" class="menu-item"><span>◆ BESTURING</span><b>TOETSENBORD</b></button>
+          <button id="opt-coins" class="menu-item"><span>◆ MUNTJES</span><b>20</b></button>
+          <button id="opt-level" class="menu-item"><span>◆ MOEILIJKHEID</span><b>NORMAAL</b></button>
+          <div class="menu-item static"><span>◆ EINDBAAS</span><b>VUURDRAAK</b></div>
+        </div>
+      </div>
+
+      <div class="menu-right">
+        <div class="record"><span class="dot"></span>DRAKEN BEVROREN <b id="record">0</b></div>
+        <div class="controls-panel">
+          <div class="panel-head"><span class="num">02</span> BESTURING <span class="rule"></span></div>
+          <div id="controls-rows"></div>
+          <div id="pad-status" class="pad-status"></div>
+          <p class="small">PAK DE MUNTJES · DAN KOMT DE DRAAK · 3× IJS = GEWONNEN</p>
+        </div>
+      </div>
+      <div class="credits">EEN SPEL VAN FLEUR &amp; PAPA</div>
+    </section>
+
+    <!-- Tijdens het spelen -->
+    <section id="hud" class="overlay">
+      <div class="hud-left">
+        <div class="hud-box">
+          <div class="hud-label">MUNTJES</div>
+          <div class="hud-big" id="hud-coins">00/20</div>
+          <div class="rainbow-bar"><div id="hud-bar"></div></div>
+        </div>
+        <div class="hud-box" id="hud-dragon-box">
+          <div class="hud-label">VUURDRAAK</div>
+          <div class="segments" id="hud-dragon"></div>
+        </div>
+      </div>
+      <div class="hud-right">
+        <button id="home-button" class="menu-item small"><span id="home-label">ESC · MENU</span></button>
+        <div class="hud-hearts" id="hud-hearts"></div>
+      </div>
+      <div class="hud-objective" id="hud-objective"></div>
+    </section>
+
+    <div id="message">
+      <div id="message-title"></div>
+      <div id="message-sub"></div>
+      <button id="message-button" class="menu-item primary"></button>
+    </div>
+
+    <div id="touch-controls">
+      <button id="btn-left" class="touch-button">◂</button>
+      <button id="btn-ice" class="touch-button">IJS</button>
+      <button id="btn-right" class="touch-button">▸</button>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

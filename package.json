@@ -1,0 +1,20 @@
+{
+  "name": "fleur-game",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "@fontsource/anton": "^5.2.0",
+    "@fontsource/space-mono": "^5.2.0",
+    "@rive-app/canvas": "^2.21.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
