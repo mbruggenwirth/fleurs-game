@@ -58,7 +58,7 @@ controller pas nadat je één keer op een knop hebt gedrukt. Trillen werkt in Ch
 Op een tablet of telefoon verschijnen aanraakknoppen.
 
 ## Demo
-[https://fleurs-game.vercel.app/](https://fleurs-game.vercel.app/)
+<a href="https://fleurs-game.vercel.app" target="_blank">Speel de demo</a>
 
 ## Starten
 
