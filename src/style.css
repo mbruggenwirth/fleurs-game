@@ -130,6 +130,7 @@ html, body {
   position: fixed; inset: 0; z-index: 6; pointer-events: none;
   display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
 }
+#message.high { justify-content: flex-start; padding-top: 15vh; } /* achteraanzicht: boven de unicorn */
 #message.show { display: flex; }
 #message-title {
   font-family: var(--display); font-size: clamp(56px, 10vw, 120px); line-height: 1;
@@ -169,3 +170,7 @@ html, body {
 .ps-cross { color: #8ab8ff; font-weight: 700; }
 .pad-status { font-size: 11px; letter-spacing: 0.2em; margin-top: 10px; color: var(--mint); }
 .pad-status.missing { color: #ffd84d; }
+
+/* ─── Galopperen / vliegen ─── */
+.hud-mode { font-family: var(--display); font-size: 30px; line-height: 1.1; letter-spacing: 0.05em; }
+.hud-key { font-size: 11px; letter-spacing: 0.2em; color: var(--mint); margin-top: 2px; }

@@ -21,7 +21,7 @@ const levelBtn = document.getElementById("opt-level");
 
 startBtn.addEventListener("click", () => startGame());
 
-const coinOptions = [10, 20, 30];
+const coinOptions = [20, 50, 100];
 coinBtn.addEventListener("click", () => {
   const next = coinOptions[(coinOptions.indexOf(SETTINGS.coinsNeeded) + 1) % coinOptions.length];
   SETTINGS.coinsNeeded = next;
@@ -38,8 +38,9 @@ levelBtn.addEventListener("click", () => {
 
 // ─── Besturing: toetsenbord of controller ────────────────────
 const CONTROLS = {
-  toetsenbord: [["◂ ▸ / A D", "VLIEGEN"], ["SPATIE", "IJS-AANVAL"], ["ESC", "MENU"]],
-  controller: [["L-STICK / ◂ ▸", "VLIEGEN"], ['<span class="ps-cross">✕</span>', "IJS-AANVAL"], ["OPTIONS", "MENU"]],
+  toetsenbord: [["◂ ▸ / A D", "STUREN"], ["SPATIE", "VLIEGEN / GALOPPEREN"], ["SPATIE BIJ DRAAK", "IJS-AANVAL"], ["ESC", "MENU"]],
+  controller: [["L-STICK / ◂ ▸", "STUREN"], ['<span class="ps-cross">✕</span>', "VLIEGEN / GALOPPEREN"],
+    ['<span class="ps-cross">✕</span> BIJ DRAAK', "IJS-AANVAL"], ["OPTIONS", "MENU"]],
 };
 
 function loadInputMode() {

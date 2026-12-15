@@ -7,6 +7,7 @@
 // ─────────────────────────────────────────────────────────────
 import * as THREE from "three";
 import { sfx } from "./sound.js";
+import { RAINBOW, buildUnicorn, buildDragon, buildCoin, buildDecorGeometries, cloudGeometry, facetMat, smoothMat } from "./models.js";
 
 // ─── Instellingen (lekker mee spelen!) ───────────────────────
 export const SETTINGS = {
@@ -19,6 +20,7 @@ export const SETTINGS = {
   fireEvery: 1.6,   // seconden tussen vuurballen
   chargeSpeed: 48,  // snelheid van de ijs-charge
   chargeHelp: 10,   // hoe sterk de charge naar de draak buigt
+  roamWidth: 9,     // hoe ver je naast de regenboogweg mag (achteraanzicht)
   input: "toetsenbord", // "toetsenbord" of "controller" (kies je in het menu)
 };
 
@@ -29,14 +31,15 @@ export const LEVELS = {
 };
 
 // ─── Kleuren ─────────────────────────────────────────────────
-const RAINBOW = ["#ff5f8f", "#ff9f5a", "#ffd84d", "#6fdc8c", "#5ab8ff", "#a979ff"];
 const BLOSSOM = ["#ff9ccf", "#c9a3ff", "#ffc3a1", "#ffb3e0", "#b7a6ff"];
 const CRYSTAL = ["#ffb3e0", "#b8e8ff", "#d9c2ff", "#c2ffe4", "#fff0a8"];
 const ICE = new THREE.Color("#bdefff");
 
-const FLY_Y = 5;
+const FLY_Y = 6.5;  // vlieghoogte
+const ROAD_H = 0.7; // hoogte van de regenboogweg
+const HOOF = 1.7;   // hoe hoog het lijf boven de weg zit tijdens galopperen
 const DRAGON_AHEAD = 26;
-const CHUNK_L = 60, CHUNK_W = 170, SEG_X = 68, SEG_Z = 24, N_CHUNKS = 4;
+const CHUNK_L = 60, CHUNK_W = 170, SEG_X = 136, SEG_Z = 48, N_CHUNKS = 4;
 
 // ─── Hulpjes ─────────────────────────────────────────────────
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -63,7 +66,9 @@ function groundHeight(x, z) {
   const land = 1 - smooth(hw - 5, hw + 3, d);
   let h = land * (0.5 + fbm(x * 0.08, z * 0.08) * 1.4) - (1 - land) * 1.5;
   if (d > hw + 5) h = Math.max(h, (fbm(x * 0.05 + 40, z * 0.05) - 0.62) * 14); // kleine eilandjes
-  return h;
+  // de grond rond de regenboogweg plat maken
+  const k = 1 - smooth(4.5, 11, Math.abs(x - roadX(z)));
+  return h * (1 - k) + ROAD_H * k;
 }
 
 const mat = (color, extra = {}) =>
@@ -83,7 +88,7 @@ function glowTexture() {
 }
 
 // ─── Variabelen ──────────────────────────────────────────────
-let renderer, scene, camera, sun, water, glowTex;
+let renderer, scene, camera, sun, water, sky, glowTex;
 let chunks = [], clouds = [];
 let unicorn, dragonModel, particles, trail, chargeGlow;
 let ui, state, camX = 0, last = 0;
@@ -109,7 +114,7 @@ export function initGame() {
   scene.add(new THREE.HemisphereLight("#fff3fb", "#bdefff", 1.3));
   sun = new THREE.DirectionalLight("#fff1e2", 2.3);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(4096, 4096);
   Object.assign(sun.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 1, far: 120 });
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;
@@ -121,6 +126,7 @@ export function initGame() {
   );
   water.receiveShadow = true;
   scene.add(water);
+  buildSky();
 
   buildChunks();
   buildClouds();
@@ -148,6 +154,9 @@ export function initGame() {
     msgSub: document.getElementById("message-sub"),
     msgButton: document.getElementById("message-button"),
     iceButton: document.getElementById("btn-ice"),
+    modeBox: document.getElementById("hud-mode-box"),
+    mode: document.getElementById("hud-mode"),
+    modeKey: document.getElementById("hud-mode-key"),
   };
 
   setupInput();
@@ -161,7 +170,6 @@ function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  camera.fov = camera.aspect < 1 ? 62 : 45; // staand scherm: wat meer zien
   camera.updateProjectionMatrix();
 }
 
@@ -175,7 +183,7 @@ function setupInput() {
       if (e.code === "Space" || e.code === "Enter") { e.preventDefault(); menuEvent("select"); }
       return;
     }
-    if (e.code === "Space") { e.preventDefault(); tryCharge(); }
+    if (e.code === "Space") { e.preventDefault(); actionButton(); }
     if (e.code === "Enter" && state.phase === "win") startGame();
     if (e.code === "Escape") goToMenu();
   });
@@ -190,7 +198,7 @@ function setupInput() {
   };
   hold("btn-left", "left");
   hold("btn-right", "right");
-  ui.iceButton.addEventListener("pointerdown", (e) => { e.preventDefault(); tryCharge(); });
+  ui.iceButton.addEventListener("pointerdown", (e) => { e.preventDefault(); actionButton(); });
   ui.msgButton.addEventListener("click", () => startGame());
   document.getElementById("home-button").addEventListener("click", () => goToMenu());
 }
@@ -199,7 +207,7 @@ function setupInput() {
 function newState(phase) {
   const prev = state?.player;
   return {
-    phase, // menu → fly → bossIntro → boss → win  (of oops)
+    phase, // menu → run (galopperen/vliegen) → bossIntro → boss → win  (of oops)
     t: 0,
     coins: 0,
     hearts: SETTINGS.hearts,
@@ -210,9 +218,13 @@ function newState(phase) {
     phaseTimer: 0,
     messageTimer: 0,
     shake: 0,
+    camBlend: state?.camBlend ?? 0, // 0 = achter de unicorn, 1 = van bovenaf
     player: {
       x: prev?.x ?? 0, vx: 0, baseZ: prev?.baseZ ?? 0, offset: 0,
       mode: "normal", invuln: 0, cooldown: 0, bank: 0,
+      side: 0,                  // afstand tot het midden van de regenboogweg
+      flying: false, airT: 0,   // galopperen (0) of vliegen (1)
+      y: ROAD_H + HOOF, stride: 0, hoofStep: 0,
     },
   };
 }
@@ -226,11 +238,11 @@ function clearObjects() {
 
 export function startGame() {
   clearObjects();
-  state = newState("fly");
+  state = newState("run");
   ui.menu.classList.remove("active");
   ui.hud.classList.add("active");
-  hideMessage();
   updateHud();
+  showMessage("GALOPPEREN!", `${chargeKeyName()} = VLIEGEN`, { duration: 2.4 });
 }
 
 export function goToMenu() {
@@ -251,7 +263,7 @@ function addRecord() {
 }
 
 // Handig om te testen in de browserconsole: __fleur.state.coins = 19
-window.__fleur = { get state() { return state; }, SETTINGS };
+window.__fleur = { get state() { return state; }, get chunks() { return chunks; }, SETTINGS };
 
 // ─── Controller (PlayStation, Xbox, ...) ─────────────────────
 // Knoppen in de "standaard" indeling van de browser:
@@ -298,7 +310,7 @@ function handlePadButtons(pad) {
   }
   if (has(PAD.CROSS)) {
     if (state.phase === "win") startGame();
-    else tryCharge();
+    else actionButton();
   }
   if (has(PAD.OPTIONS) || has(PAD.CIRCLE) && state.phase === "win") goToMenu();
 }
@@ -335,9 +347,9 @@ function update(dt) {
   p.baseZ -= SETTINGS.flySpeed * (s.phase === "menu" ? 0.7 : 1) * dt;
   const pc = pathCenter(p.baseZ);
 
-  // sturen
+  // sturen: vrij naar links en rechts
   let dir = 0;
-  if (s.phase === "menu") dir = clamp((roadX(p.baseZ - 6) - p.x) * 0.25, -1, 1);
+  if (s.phase === "menu") dir = clamp((Math.sin(s.t * 0.5) * 5 - p.side) * 0.3, -1, 1);
   else {
     if (keys.has("left")) dir -= 1;
     if (keys.has("right")) dir += 1;
@@ -345,13 +357,24 @@ function update(dt) {
   }
   const targetVx = p.mode === "charge" ? 0 : dir * SETTINGS.sideSpeed;
   p.vx += (targetVx - p.vx) * Math.min(1, dt * 7);
-  p.x = clamp(p.x + p.vx * dt, pc - 22, pc + 22);
   p.bank += ((-p.vx / SETTINGS.sideSpeed) * 0.5 - p.bank) * Math.min(1, dt * 6);
+  if (s.phase === "run" || s.phase === "menu") {
+    // achteraanzicht: je stuurt ten opzichte van de regenboogweg (die bochten maakt)
+    p.side = clamp(p.side + p.vx * dt, -SETTINGS.roamWidth, SETTINGS.roamWidth);
+    p.x = roadX(p.baseZ) + p.side;
+    if (s.phase === "menu" && Math.random() < dt / 2.5) p.flying = !p.flying; // in het menu speelt ze zelf
+  } else {
+    // van bovenaf (draak)
+    p.x = clamp(p.x + p.vx * dt, pc - 22, pc + 22);
+    p.flying = true;
+  }
+  p.airT += ((p.flying ? 1 : 0) - p.airT) * Math.min(1, dt * 5);
+  updateHeight(dt);
   if (p.invuln > 0) p.invuln -= dt;
   if (p.cooldown > 0) p.cooldown -= dt;
 
   updateCharge(dt);
-  if (s.phase === "fly") updateCoins(dt);
+  if (s.phase === "run") updateCoins(dt);
   updateDragon(dt);
   updateFireballs(dt);
   updateTimers(dt);
@@ -380,12 +403,58 @@ function updateTimers(dt) {
   }
 }
 
+// ─── Galopperen en vliegen ───────────────────────────────────
+function updateHeight(dt) {
+  const s = state, p = s.player;
+  p.stride += dt * SETTINGS.flySpeed * 0.6;
+  const air = smooth(0, 1, p.airT);
+  const bounce = Math.abs(Math.sin(p.stride)) * 0.4;
+  const groundY = Math.max(groundHeight(p.x, p.baseZ), ROAD_H);
+  p.y = (groundY + HOOF + bounce) * (1 - air) + (FLY_Y + Math.sin(s.t * 2.2) * 0.35) * air;
+  // hoefjes: geluid en stofwolkjes
+  const step = Math.floor(p.stride / Math.PI);
+  if (step !== p.hoofStep) {
+    p.hoofStep = step;
+    if (p.airT < 0.3) {
+      if (s.phase !== "menu") sfx.hoof(step);
+      for (let i = 0; i < 3; i++)
+        emit(p.x + rand(-0.6, 0.6), groundY + 0.2, p.baseZ + rand(0, 1.5), rand(-1, 1), rand(0.5, 2), rand(1, 3), 0.5,
+          Math.random() < 0.5 ? "#ffffff" : "#ffc4e4");
+    }
+  }
+}
+
+// SPATIE / ✕: wisselen tussen galopperen en vliegen, bij de draak = ijs-aanval
+function actionButton() {
+  if (state.phase === "run") toggleFly();
+  else tryCharge();
+}
+
+function toggleFly() {
+  const p = state.player;
+  p.flying = !p.flying;
+  if (p.flying) sfx.flyUp(); else sfx.land();
+  rumble(0.2, 0.4, 90);
+  for (let i = 0; i < 16; i++)
+    emit(p.x, p.y, p.baseZ, rand(-5, 5), rand(-1, 5), rand(-3, 3), 0.6, pick(RAINBOW));
+  updateHud();
+}
+
 // ─── Unicorn ─────────────────────────────────────────────────
 function placeUnicorn() {
   const s = state, p = s.player, g = unicorn.group;
-  g.position.set(p.x, FLY_Y + Math.sin(s.t * 2.2) * 0.35, p.baseZ + p.offset);
-  g.rotation.set(p.mode === "charge" ? -0.15 : 0.05, 0, p.bank);
-  const flap = Math.sin(s.t * (p.mode === "charge" ? 22 : 9)) * 0.55;
+  const air = smooth(0, 1, p.airT);
+  g.position.set(p.x, p.y, p.baseZ + p.offset);
+  const runner = s.phase === "run" || s.phase === "menu";
+  const yaw = runner ? -Math.atan(roadX(p.baseZ - 1) - roadX(p.baseZ)) : 0; // weg volgen
+  g.rotation.set((p.mode === "charge" ? -0.15 : 0.05) + Math.sin(p.stride * 2) * 0.07 * (1 - air), yaw, p.bank);
+  // pootjes: galopperen op de grond, opvouwen in de lucht
+  for (const leg of unicorn.legs)
+    leg.rotation.x = Math.sin(p.stride + leg.userData.phase) * 0.85 * (1 - air) + leg.userData.tuck * air;
+  // vleugels: klein ingevouwen op de grond, groot in de lucht
+  const ws = 0.4 + 0.6 * air;
+  unicorn.wings.forEach((w) => w.scale.setScalar(ws));
+  const flap = Math.sin(s.t * (p.mode === "charge" ? 22 : 9)) * 0.55 * (0.15 + 0.85 * air);
   unicorn.wings[0].rotation.z = -flap;
   unicorn.wings[1].rotation.z = flap;
   g.visible = !(p.invuln > 0 && Math.floor(s.t * 12) % 2);
@@ -432,44 +501,36 @@ function updateCharge(dt) {
 }
 
 // ─── Muntjes ─────────────────────────────────────────────────
-const coinGeo = new THREE.CylinderGeometry(1.0, 1.0, 0.28, 20).rotateX(Math.PI / 2);
-const coinMat = mat("#ffd23f", { metalness: 0.55, roughness: 0.3, emissive: "#b07400", emissiveIntensity: 0.45, flatShading: false });
 
-function spawnCoin(x, z) {
-  const mesh = new THREE.Mesh(coinGeo, coinMat);
-  mesh.castShadow = true;
-  mesh.position.set(x, FLY_Y, z);
+function spawnCoin(x, y, z) {
+  const mesh = buildCoin();
+  mesh.position.set(x, y, z);
   scene.add(mesh);
-  state.coinList.push({ mesh, x, z, taken: false });
+  state.coinList.push({ mesh, x, y, z, taken: false });
 }
 
 function updateCoins(dt) {
   const s = state, p = s.player;
   s.coinTimer -= dt;
   if (s.coinTimer <= 0) {
-    s.coinTimer = rand(1.3, 1.9);
-    const z0 = p.baseZ - 70;
-    const onRoad = Math.random() < 0.6;
-    const n = Math.floor(rand(3, 6));
-    const x0 = onRoad ? roadX(z0) : pathCenter(z0) + rand(-16, 16);
-    const slope = rand(-1.2, 1.2);
-    for (let i = 0; i < n; i++) {
-      const z = z0 - i * 3.2;
-      const x = onRoad ? roadX(z) : x0 + i * slope;
-      spawnCoin(clamp(x, pathCenter(z) - 20, pathCenter(z) + 20), z);
-    }
+    // losse muntjes, verspreid over de hele breedte: op de grond of in de lucht
+    s.coinTimer = rand(0.35, 0.7);
+    const z = p.baseZ - 75;
+    const side = rand(-SETTINGS.roamWidth + 1, SETTINGS.roamWidth - 1);
+    const y = Math.random() < 0.55 ? ROAD_H + HOOF : FLY_Y;
+    spawnCoin(roadX(z) + side, y, z);
   }
   const uz = p.baseZ + p.offset;
   for (const c of s.coinList) {
     c.mesh.rotation.y += dt * 4;
-    c.mesh.position.y = FLY_Y + Math.sin(s.t * 3 + c.z) * 0.3;
-    if (!c.taken && Math.abs(c.x - p.x) < 2.3 && Math.abs(c.z - uz) < 2.3) {
+    c.mesh.position.y = c.y + Math.sin(s.t * 3 + c.z) * 0.25;
+    if (!c.taken && Math.abs(c.x - p.x) < 1.8 && Math.abs(c.y - p.y) < 1.7 && Math.abs(c.z - uz) < 1.8) {
       c.taken = true;
       s.coins++;
       sfx.coin();
       rumble(0, 0.35, 70);
       for (let i = 0; i < 14; i++)
-        emit(c.x, FLY_Y, c.z, rand(-6, 6), rand(-2, 6), rand(-6, 6), 0.6, i % 2 ? "#ffd23f" : pick(RAINBOW));
+        emit(c.x, c.y, c.z, rand(-6, 6), rand(-2, 6), rand(-6, 6), 0.6, i % 2 ? "#ffd23f" : pick(RAINBOW));
       updateHud();
       if (s.coins >= SETTINGS.coinsNeeded) { startBossIntro(); return; }
     }
@@ -488,6 +549,7 @@ function startBossIntro() {
   s.coinList = [];
   s.phase = "bossIntro";
   s.phaseTimer = 3;
+  p.flying = true; // de lucht in, de camera draait naar boven
   s.shake = 0.6;
   s.dragon = { x: pathCenter(p.baseZ), y: FLY_Y + 15, z: p.baseZ - 120, hp: SETTINGS.dragonHp,
     frozen: 0, freeze: 0, wave: 0, fireTimer: 1.5, intro: 0 };
@@ -576,8 +638,8 @@ function hitDragon() {
 }
 
 // ─── Vuurballen ──────────────────────────────────────────────
-const fireCoreGeo = new THREE.IcosahedronGeometry(0.6, 1);
-const fireHaloGeo = new THREE.IcosahedronGeometry(1.2, 1);
+const fireCoreGeo = new THREE.IcosahedronGeometry(0.6, 3);
+const fireHaloGeo = new THREE.IcosahedronGeometry(1.2, 3);
 const fireCoreMat = new THREE.MeshBasicMaterial({ color: "#fff3b0" });
 const fireHaloMat = new THREE.MeshBasicMaterial({ color: "#ff6a2a", transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
 
@@ -651,17 +713,15 @@ function playerHit() {
 // ─── Wereld: eiland in stukken die meeschuiven ───────────────
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
 const roadMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
-const trunkGeo = new THREE.CylinderGeometry(0.28, 0.4, 1.8, 6).translate(0, 0.9, 0);
-const crownGeo = new THREE.IcosahedronGeometry(1.35, 1).scale(1, 0.85, 1).translate(0, 2.6, 0);
-const crystalGeo = new THREE.OctahedronGeometry(0.8, 0).scale(1, 2, 1).translate(0, 1.3, 0);
-const flowerGeo = new THREE.IcosahedronGeometry(0.28, 0).translate(0, 0.3, 0);
-const rockGeo = new THREE.DodecahedronGeometry(0.9, 0).translate(0, 0.25, 0);
+const DG = buildDecorGeometries();
 const DECOR = {
-  trunk: { geo: trunkGeo, mat: mat("#d9a48c"), max: 45, shadow: true },
-  crown: { geo: crownGeo, mat: mat("#ffffff", { roughness: 0.85 }), max: 45, shadow: true },
-  crystal: { geo: crystalGeo, mat: mat("#ffffff", { roughness: 0.2, emissive: "#552255", emissiveIntensity: 0.25 }), max: 22, shadow: true },
-  flower: { geo: flowerGeo, mat: mat("#ffffff"), max: 70, shadow: false },
-  rock: { geo: rockGeo, mat: mat("#dccbf5"), max: 16, shadow: true },
+  trunk: { geo: DG.trunk, mat: smoothMat("#d9a48c", { roughness: 0.8 }), max: 45, shadow: true },
+  crown: { geo: DG.crown, mat: facetMat("#ffffff", { roughness: 0.85 }), max: 45, shadow: true },
+  crystal: { geo: DG.crystal, mat: facetMat("#ffffff", { roughness: 0.15, metalness: 0.1, emissive: "#552255", emissiveIntensity: 0.25 }), max: 22, shadow: true },
+  flower: { geo: DG.flower, mat: smoothMat("#ffffff"), max: 110, shadow: false },
+  stem: { geo: DG.stem, mat: smoothMat("#6fc48a"), max: 110, shadow: false },
+  rock: { geo: DG.rock, mat: facetMat("#dccbf5"), max: 16, shadow: true },
+  grass: { geo: DG.grass, mat: facetMat("#8fd9a3"), max: 260, shadow: false },
 };
 
 const C = (hex) => new THREE.Color(hex);
@@ -717,7 +777,7 @@ function fillChunk(chunk) {
   chunk.road.geometry = makeRoad(zc + CHUNK_L / 2 + 1, zc - CHUNK_L / 2 - 1);
 
   // bomen, kristallen, bloemen, stenen
-  const n = { trunk: 0, crystal: 0, flower: 0, rock: 0 };
+  const n = { trunk: 0, crystal: 0, flower: 0, rock: 0, grass: 0 };
   const put = (name, x, y, z, s, color, rotY = rand(0, 6.28)) => {
     const im = chunk.decor[name];
     if (n[name] >= im.instanceMatrix.count) return;
@@ -731,21 +791,27 @@ function fillChunk(chunk) {
       chunk.decor.crown.setMatrixAt(n[name], dummy.matrix);
       chunk.decor.crown.setColorAt(n[name], C(pick(BLOSSOM)));
     }
+    if (name === "flower") chunk.decor.stem.setMatrixAt(n[name], dummy.matrix);
     n[name]++;
   };
-  for (let tries = 0; tries < 300; tries++) {
+  for (let tries = 0; tries < 700; tries++) {
     const z = zc + rand(-CHUNK_L / 2, CHUNK_L / 2);
     const x = pathCenter(z) + rand(-40, 40);
     const h = groundHeight(x, z);
-    if (h < 0.4 || Math.abs(x - roadX(z)) < 4.2) continue;
+    const fromRoad = Math.abs(x - roadX(z));
+    if (h < 0.4 || fromRoad < 3.3) continue;
     const r = Math.random();
-    if (r < 0.14) put("trunk", x, h - 0.1, z, rand(0.8, 1.3));
-    else if (r < 0.2) put("crystal", x, h - 0.2, z, rand(0.6, 1.2), pick(CRYSTAL));
-    else if (r < 0.24) put("rock", x, h - 0.2, z, rand(0.6, 1.4));
-    else if (r < 0.5) put("flower", x, h, z, rand(0.7, 1.1), pick(RAINBOW));
+    if (fromRoad > 10.5) {
+      // grote dingen niet te dicht bij de weg
+      if (r < 0.07) { put("trunk", x, h - 0.1, z, rand(0.8, 1.3)); continue; }
+      if (r < 0.1) { put("crystal", x, h - 0.2, z, rand(0.6, 1.2), pick(CRYSTAL)); continue; }
+      if (r < 0.12) { put("rock", x, h - 0.2, z, rand(0.6, 1.4)); continue; }
+    }
+    if (r < 0.3) put("flower", x, h, z, rand(0.8, 1.3), pick(RAINBOW));
+    else if (r < 0.7) put("grass", x, h - 0.05, z, rand(0.8, 1.5));
   }
   for (const [name, im] of Object.entries(chunk.decor)) {
-    im.count = name === "crown" ? n.trunk : n[name];
+    im.count = name === "crown" ? n.trunk : name === "stem" ? n.flower : n[name];
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     im.computeBoundingSphere();
@@ -762,13 +828,13 @@ function makeRoad(zNear, zFar) {
     for (let i = 0; i < rows; i++) {
       const z = zNear - i * step;
       const cx = roadX(z);
-      const y = Math.max(groundHeight(cx, z), 0.3) + 0.08;
+      const y = ROAD_H + 0.06;
       const x0 = cx + (b - 3) * BW;
       positions.push(x0, y, z, x0 + BW, y, z);
       colors.push(col.r, col.g, col.b, col.r, col.g, col.b);
       if (i > 0) {
         const a = (b * rows + i) * 2;
-        index.push(a - 2, a, a - 1, a - 1, a, a + 1);
+        index.push(a - 2, a - 1, a, a - 1, a + 1, a); // bovenkant naar boven
       }
     }
   }
@@ -781,8 +847,8 @@ function makeRoad(zNear, zFar) {
 }
 
 // ─── Wolkjes ─────────────────────────────────────────────────
-const cloudMat = mat("#ffffff", { emissive: "#ffd6ec", emissiveIntensity: 0.35, transparent: true, opacity: 0.8 });
-const cloudGeo = new THREE.IcosahedronGeometry(1, 1);
+const cloudMat = smoothMat("#ffffff", { emissive: "#ffd6ec", emissiveIntensity: 0.35, transparent: true, opacity: 0.85, roughness: 0.9 });
+const cloudGeo = cloudGeometry();
 function buildClouds() {
   for (let i = 0; i < 6; i++) {
     const g = new THREE.Group();
@@ -801,7 +867,7 @@ function buildClouds() {
 }
 function placeCloud(g, z) {
   const side = Math.random() < 0.5 ? -1 : 1;
-  g.position.set(pathCenter(z) + side * rand(12, 34), rand(14, 17), z);
+  g.position.set(pathCenter(z) + side * rand(18, 40), rand(14, 17), z);
 }
 
 function updateWorld(dt) {
@@ -817,148 +883,65 @@ function updateWorld(dt) {
     if (g.position.z > camera.position.z - 6) placeCloud(g, p.baseZ - rand(70, 110));
   }
   water.position.set(camera.position.x, 0, camera.position.z - 40);
-  sun.target.position.set(camX, 0, p.baseZ - 8);
+  sun.target.position.set(p.x, 0, p.baseZ - 8 - 14 * (1 - smooth(0, 1, state.camBlend)));
+  sky.position.copy(camera.position);
+  cloudMat.opacity = 0.85 - 0.5 * smooth(0, 1, state.camBlend); // van bovenaf: wolkjes doorzichtiger
   sun.position.copy(sun.target.position).add(tmp.set(-18, 40, 14));
 }
 
+const camA = new THREE.Vector3(), camB = new THREE.Vector3(), camC = new THREE.Vector3(), camD = new THREE.Vector3();
 function updateCamera(dt) {
   const s = state, p = s.player;
+  const runner = s.phase === "run" || s.phase === "menu";
+  s.camBlend += ((runner ? 0 : 1) - s.camBlend) * Math.min(1, dt * 1.4);
+  const b = smooth(0, 1, s.camBlend);
   camX += (p.x * 0.55 + pathCenter(p.baseZ) * 0.45 - camX) * Math.min(1, dt * 3);
   s.shake = Math.max(0, s.shake - dt * 1.5);
   const sx = (Math.random() - 0.5) * s.shake, sz = (Math.random() - 0.5) * s.shake;
-  camera.position.set(camX + sx, 44, p.baseZ + 22 + sz);
-  camera.lookAt(camX + sx, 0, p.baseZ - 15 + sz);
+
+  // 1. achter de unicorn (muntjes verzamelen)
+  const air = smooth(0, 1, p.airT);
+  const bz = p.baseZ + 10;
+  camA.set(roadX(bz) + p.side * 0.7, ROAD_H + 4.2 + air * 3.2, bz);
+  camB.set(roadX(p.baseZ - 14) + p.side * 0.7, ROAD_H + 2.2 + air * 3.5, p.baseZ - 14);
+  // 2. van bovenaf (draak)
+  camC.set(camX, 44, p.baseZ + 22);
+  camD.set(camX, 0, p.baseZ - 15);
+
+  camA.lerp(camC, b);
+  camB.lerp(camD, b);
+  camera.position.set(camA.x + sx, camA.y, camA.z + sz);
+  camera.lookAt(camB.x + sx, camB.y, camB.z + sz);
+  const portrait = camera.aspect < 1;
+  const fov = (portrait ? 72 : 62) * (1 - b) + (portrait ? 62 : 45) * b;
+  if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
 }
 
-// ─── Modellen ────────────────────────────────────────────────
-function sphere(material, sx, sy, sz, x, y, z, detail = 1) {
-  const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, detail), material);
-  m.scale.set(sx, sy, sz);
-  m.position.set(x, y, z);
-  return m;
-}
-
-function buildUnicorn() {
-  const g = new THREE.Group();
-  const white = mat("#ffffff");
-  const blush = mat("#ffe3f1");
-  const hornMat = mat("#ffd966", { emissive: "#ffb300", emissiveIntensity: 0.4, metalness: 0.3 });
-  const rainbow = RAINBOW.map((c) => mat(c));
-
-  g.add(sphere(white, 0.78, 0.72, 1.35, 0, 0, 0));                 // lijf
-  const neck = sphere(white, 0.4, 0.55, 0.45, 0, 0.55, -1.05);
-  neck.rotation.x = 0.5;
-  g.add(neck);
-  g.add(sphere(white, 0.42, 0.44, 0.62, 0, 0.95, -1.45));          // hoofd
-  g.add(sphere(blush, 0.3, 0.28, 0.35, 0, 0.82, -1.95));           // snoet
-  const horn = new THREE.Mesh(new THREE.ConeGeometry(0.15, 1.1, 6), hornMat);
-  horn.position.set(0, 1.5, -1.8);
-  horn.rotation.x = -1.0;
-  g.add(horn);
-  for (const s of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.35, 4), white);
-    ear.position.set(s * 0.2, 1.35, -1.3);
-    g.add(ear);
-  }
-  // regenboogmanen
-  [[0, 1.3, -1.2], [0.08, 1.22, -0.95], [-0.05, 1.1, -0.7], [0.06, 0.98, -0.45], [-0.04, 0.85, -0.2], [0.03, 0.75, 0.05]]
-    .forEach(([x, y, z], i) => g.add(sphere(rainbow[i], 0.24, 0.24, 0.24, x, y, z, 0)));
-  // pootjes (opgevouwen)
-  for (const [x, z] of [[-0.38, -0.65], [0.38, -0.65], [-0.38, 0.65], [0.38, 0.65]]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.8, 5), white);
-    leg.position.set(x, -0.55, z + 0.2);
-    leg.rotation.x = 0.9;
-    g.add(leg);
-  }
-  // regenboogstaart
-  const tail = new THREE.Group();
-  tail.position.set(0, 0.3, 1.3);
-  RAINBOW.forEach((_, i) => tail.add(sphere(rainbow[i], 0.26 - i * 0.02, 0.26 - i * 0.02, 0.26, (i % 2 ? 0.1 : -0.1), -i * 0.09, i * 0.3, 0)));
-  g.add(tail);
-  // vleugels
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 0.5); shape.lineTo(1.6, 1.0); shape.lineTo(2.9, 0.7); shape.lineTo(2.5, 0.15);
-  shape.lineTo(3.0, -0.25); shape.lineTo(2.2, -0.55); shape.lineTo(2.4, -1.0); shape.lineTo(1.3, -0.9); shape.lineTo(0, -0.5);
-  const wingGeo = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
-  const wingMat = mat("#ffffff", { side: THREE.DoubleSide, emissive: "#ffd6f0", emissiveIntensity: 0.25 });
-  const tipMat = mat("#e2d4ff", { side: THREE.DoubleSide });
-  const wings = [-1, 1].map((s) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(s * 0.55, 0.45, -0.2);
-    const w = new THREE.Mesh(wingGeo, wingMat);
-    const tip = new THREE.Mesh(wingGeo, tipMat);
-    tip.scale.set(0.75, 1, 0.75);
-    tip.position.set(0, -0.03, 0.15);
-    w.scale.x = s;
-    tip.scale.x *= s;
-    pivot.add(w, tip);
-    g.add(pivot);
-    return pivot;
+// ─── Lucht ───────────────────────────────────────────────────
+function buildSky() {
+  const material = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: {
+      top: { value: new THREE.Color("#a9b8ff") },
+      mid: { value: new THREE.Color("#ffc4e4") },
+      bottom: { value: new THREE.Color("#ffd9ec") },
+    },
+    vertexShader: `varying vec3 vDir;
+      void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; varying vec3 vDir;
+      void main() {
+        float h = vDir.y;
+        vec3 c = mix(bottom, mid, smoothstep(0.0, 0.12, h));
+        c = mix(c, top, smoothstep(0.12, 0.6, h));
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
   });
-  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  g.scale.setScalar(1.5);
-  return { group: g, wings, hornMat, tail };
-}
-
-function buildDragon() {
-  const g = new THREE.Group();
-  const red = mat("#e0484e"), dark = mat("#8e2840"), belly = mat("#ffa45c");
-  const wingM = mat("#ff8a5c", { side: THREE.DoubleSide });
-  const eyeMat = mat("#ffe14d", { emissive: "#ffcc00", emissiveIntensity: 1.4 });
-  const hornM = mat("#fff1d6");
-  g.add(sphere(red, 1.2, 1.0, 1.9, 0, 0, 0));
-  g.add(sphere(belly, 0.95, 0.7, 1.5, 0, -0.35, 0.15));
-  const neck = sphere(red, 0.6, 0.6, 0.9, 0, 0.45, 1.6);
-  neck.rotation.x = -0.4;
-  g.add(neck);
-  g.add(sphere(red, 0.78, 0.66, 0.9, 0, 0.8, 2.4));
-  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.5, 0.9), red);
-  snout.position.set(0, 0.62, 3.1);
-  g.add(snout);
-  for (const s of [-1, 1]) {
-    g.add(sphere(eyeMat, 0.17, 0.17, 0.17, s * 0.4, 1.08, 2.85, 0));
-    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.9, 5), hornM);
-    horn.position.set(s * 0.35, 1.4, 2.15);
-    horn.rotation.x = -0.93;
-    g.add(horn);
-    const nostril = sphere(dark, 0.08, 0.08, 0.08, s * 0.22, 0.9, 3.5, 0);
-    g.add(nostril);
-  }
-  [1.0, 0.3, -0.4, -1.1].forEach((z) => {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.6, 4), dark);
-    spike.position.set(0, 1.0, z);
-    spike.rotation.x = -0.93;
-    g.add(spike);
-  });
-  [[0, -2.0, 0.55], [-0.1, -2.8, 0.42], [-0.2, -3.5, 0.32], [-0.25, -4.1, 0.24]].forEach(([y, z, r]) => g.add(sphere(red, r, r, r * 1.3, 0, y, z)));
-  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 4), dark);
-  tip.position.set(0, -0.3, -4.6);
-  tip.rotation.x = -Math.PI / 2;
-  g.add(tip);
-  const mouth = new THREE.Object3D();
-  mouth.position.set(0, 0.55, 3.7);
-  g.add(mouth);
-  const mouthGlow = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 1),
-    new THREE.MeshBasicMaterial({ color: "#ffb347", transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending }));
-  mouthGlow.position.copy(mouth.position);
-  g.add(mouthGlow);
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 0.6); shape.lineTo(2.2, 1.6); shape.lineTo(4.6, 2.0); shape.lineTo(4.0, 0.6); shape.lineTo(3.2, -0.4);
-  shape.lineTo(2.3, 0.2); shape.lineTo(1.6, -0.6); shape.lineTo(0.8, 0); shape.lineTo(0, -0.6);
-  const wingGeo = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
-  const wings = [-1, 1].map((s) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(s * 1.0, 0.5, 0.2);
-    const w = new THREE.Mesh(wingGeo, wingM);
-    w.scale.x = s;
-    pivot.add(w);
-    g.add(pivot);
-    return pivot;
-  });
-  g.traverse((o) => { if (o.isMesh && o !== mouthGlow) o.castShadow = true; });
-  g.scale.setScalar(2.3);
-  const mats = [red, dark, belly, wingM, hornM].map((m) => ({ mat: m, base: m.color.clone() }));
-  return { group: g, wings, mouth, mouthGlow, mats, eyeMat };
+  sky = new THREE.Mesh(new THREE.SphereGeometry(250, 32, 16), material);
+  sky.renderOrder = -1;
+  sky.frustumCulled = false;
+  scene.add(sky);
 }
 
 // ─── Glitters en regenboogspoor ──────────────────────────────
@@ -1044,7 +1027,7 @@ function updateTrail() {
   }
   trail.mesh.geometry.attributes.position.needsUpdate = true;
   trail.mesh.geometry.attributes.color.needsUpdate = true;
-  trail.mesh.visible = unicorn.group.visible;
+  trail.mesh.visible = unicorn.group.visible && state.player.airT > 0.5;
 }
 
 // ─── HUD en berichten ────────────────────────────────────────
@@ -1059,6 +1042,9 @@ function updateHud() {
     ui.dragon.innerHTML = Array.from({ length: SETTINGS.dragonHp }, (_, i) => `<i class="${i < s.dragon.hp ? "on" : ""}"></i>`).join("");
   ui.hearts.innerHTML = Array.from({ length: SETTINGS.hearts }, (_, i) => `<span class="${i < s.hearts ? "" : "lost"}">♥</span>`).join("");
   ui.objective.innerHTML = boss ? "<b>DOEL</b> / BEVRIES DE DRAAK MET IJS" : "<b>DOEL</b> / PAK DE MUNTJES";
+  ui.modeBox.style.display = boss ? "none" : "";
+  ui.mode.textContent = s.player.flying ? "VLIEGEN" : "GALOPPEREN";
+  ui.modeKey.textContent = `${chargeKeyName()} = ${s.player.flying ? "GALOPPEREN" : "VLIEGEN"}`;
 }
 
 function showMessage(title, sub, { duration = 0, button = null } = {}) {
@@ -1066,6 +1052,7 @@ function showMessage(title, sub, { duration = 0, button = null } = {}) {
   ui.msgSub.textContent = sub;
   ui.msgButton.textContent = button ?? "";
   ui.msgButton.style.display = button ? "" : "none";
+  ui.msg.classList.toggle("high", state.phase === "run");
   ui.msg.classList.remove("show");
   void ui.msg.offsetWidth; // animatie opnieuw starten
   ui.msg.classList.add("show");

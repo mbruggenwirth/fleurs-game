@@ -35,5 +35,8 @@ export const sfx = {
   fire() { tone(160, 0.2, { type: "sawtooth", slide: -70, vol: 0.035 }); },
   ouch() { tone(240, 0.3, { type: "square", slide: -140, vol: 0.07 }); },
   dragon() { tone(110, 0.7, { type: "sawtooth", slide: -40, vol: 0.09 }); },
+  hoof(i) { tone(i % 2 ? 620 : 820, 0.05, { type: "triangle", vol: 0.05 }); },
+  flyUp() { tone(400, 0.3, { type: "sine", slide: 700, vol: 0.08 }); tone(800, 0.25, { type: "triangle", slide: 600, vol: 0.04, delay: 0.05 }); },
+  land() { tone(500, 0.2, { type: "sine", slide: -300, vol: 0.08 }); },
   win() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.22, { delay: i * 0.12 })); },
 };
