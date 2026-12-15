@@ -57,6 +57,9 @@ Sluit je een controller aan, dan kiest het spel vanzelf "controller". De browser
 controller pas nadat je één keer op een knop hebt gedrukt. Trillen werkt in Chrome en Edge.
 Op een tablet of telefoon verschijnen aanraakknoppen.
 
+## Demo
+[https://fleurs-game.vercel.app/](https://fleurs-game.vercel.app/)
+
 ## Starten
 
 Je hebt [Node.js](https://nodejs.org) nodig.
